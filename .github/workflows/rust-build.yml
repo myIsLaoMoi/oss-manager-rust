@@ -1,0 +1,90 @@
+name: Rust backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust-build.yml'
+      - 'src/main/java/**'
+      - 'src/main/resources/static/**'
+      - 'docs/**'
+  pull_request:
+    branches: [dev]
+    paths:
+      - 'rust/**'
+      - '.github/workflows/rust-build.yml'
+      - 'src/main/java/**'
+      - 'src/main/resources/static/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_TOOLCHAIN_VERSION: '1.100.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust with rustfmt and Clippy
+        run: |
+          rustup toolchain install $env:RUST_TOOLCHAIN_VERSION --profile minimal --component rustfmt,clippy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "RUSTUP_TOOLCHAIN=$env:RUST_TOOLCHAIN_VERSION" >> $env:GITHUB_ENV
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --locked --release --all-targets -- -D warnings
+      - name: Test API, database, files and Windows IPC
+        run: cargo test --release --locked
+      - name: Build server
+        run: cargo build --release --locked --bin oss-manager
+
+      - name: Assemble standalone package
+        run: |
+          New-Item -ItemType Directory -Path dist, dist/docs
+          Copy-Item target/release/oss-manager.exe, start.bat, README.md dist/
+          Copy-Item -Recurse ../src/main/resources/static dist/
+          Copy-Item ../docs/oss-manager-api.md, ../docs/ipc-protocol.md dist/docs/
+          (Get-Content dist/README.md -Raw).Replace('../docs/', 'docs/') | Set-Content dist/README.md -NoNewline
+          if (!(Test-Path dist/static/index.html)) { throw 'Missing web client' }
+
+      - name: Install browser test driver
+        run: npm install --prefix tests --no-save --no-package-lock --ignore-scripts --no-audit --no-fund playwright-core@1.66.1
+      - name: Check the packaged server with the original web client in Chrome
+        timeout-minutes: 3
+        run: node tests/browser.mjs
+
+      - name: Generate SHA-256 checksums
+        working-directory: rust/dist
+        run: |
+          $entries = Get-ChildItem -File -Recurse | Sort-Object FullName | ForEach-Object {
+            $name = [IO.Path]::GetRelativePath($PWD.Path, $_.FullName).Replace('\', '/')
+            "$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $name"
+          }
+          $entries | Set-Content SHA256SUMS.txt -Encoding utf8NoBOM
+
+      - name: Upload portable Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oss-manager-windows-x64
+          path: rust/dist/
+          if-no-files-found: error
+          retention-days: 30
