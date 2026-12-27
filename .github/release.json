@@ -1,0 +1,14 @@
+{
+  "tag": "v2.0.0-rust.1",
+  "run": 52121692678,
+  "sha256": "940740982b36adcfc6dcec27eb570de45c10cd3f3ef6ec3cb3d1240ae5c82e21",
+  "notes": [
+    "## Windows x64 便携版",
+    "下载下方的 **oss-manager-windows-x64.zip**，完整解压后双击 `start.bat`，打开 [本机管理页面](http://localhost:4122)。无需安装 Java、Rust 或 Node.js。",
+    "",
+    "首个 Rust 后端版本沿用原版网页和 SQLite 表结构，支持文件管理、分片续传、分享、回收站和 Windows 命名管道。云端已通过 15 项 Rust 测试及原版网页的注册、登录和文件管理页检查。",
+    "",
+    "## 迁移提醒",
+    "请先停止 Java 服务并备份整个数据目录，用副本验证迁移。新数据库默认只监听本机。二次改密和 IPC 重置默认禁止清空数据，详情见压缩包内的 README.md。"
+  ]
+}

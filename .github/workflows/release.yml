@@ -1,0 +1,43 @@
+name: Publish Rust release
+
+on:
+  push:
+    branches: [dev]
+    paths: ['.github/release.json']
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify and publish an existing Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          gh api "$api/contents/.github/release.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > release.json
+          tag=$(jq -er '.tag | select(test("^v[0-9]+[.][0-9]+[.][0-9]+-rust[.][0-9]+$"))' release.json)
+          run=$(jq -er '.run | numbers' release.json)
+          hash=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' release.json)
+          gh api "$api/actions/runs/$run" > run.json
+          jq -e '.conclusion == "success" and .event == "push" and .head_branch == "dev" and
+                 .path == ".github/workflows/rust-build.yml"' run.json
+          commit=$(jq -er .head_sha run.json)
+          artifact=$(gh api "$api/actions/runs/$run/artifacts" | jq -er --arg hash "$hash" '
+            .artifacts[] | select(.name == "oss-manager-windows-x64" and
+              .expired == false and .digest == ("sha256:" + $hash)) | .id')
+          zip=oss-manager-windows-x64.zip
+          gh api "$api/actions/artifacts/$artifact/zip" > "$zip"
+          printf '%s  %s\n' "$hash" "$zip" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          unzip -tq "$zip"
+          jq -r '.notes[]' release.json > notes.md
+          printf '\n[GitHub Actions 构建记录](%s/%s/actions/runs/%s)\n' "$GITHUB_SERVER_URL" "$GH_REPO" "$run" >> notes.md
+          gh release create "$tag" --target "$commit" --title "OSS Manager $tag" \
+            --notes-file notes.md "$zip" SHA256SUMS.txt
